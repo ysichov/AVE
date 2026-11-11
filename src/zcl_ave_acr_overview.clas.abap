@@ -211,9 +211,11 @@ CLASS zcl_ave_acr_overview IMPLEMENTATION.
       " Interface source includes belong to INTF, not R3TR PROG, in TADIR/E071.
       IF ls_part_key_scan-type = 'REPS'.
         DATA lv_scan_interface TYPE string.
-        FIND REGEX '^([^=]+)=+IU *$' IN ls_part_key_scan-object_name
+        " The name is padded with = to 30 characters; a 30-character name has none.
+        FIND REGEX '^(.{30})IU *$' IN ls_part_key_scan-object_name
           SUBMATCHES lv_scan_interface.
         IF sy-subrc = 0.
+          REPLACE REGEX '=+$' IN lv_scan_interface WITH ``.
           lv_scan_e071_object = 'INTF'.
           lv_scan_e071_name = lv_scan_interface.
         ENDIF.
@@ -329,9 +331,11 @@ CLASS zcl_ave_acr_overview IMPLEMENTATION.
         " Task owners and dates are recorded against the interface's logical name.
         IF ls_part-type = 'REPS'.
           DATA lv_part_interface TYPE string.
-          FIND REGEX '^([^=]+)=+IU *$' IN ls_part-object_name
+          " The name is padded with = to 30 characters; a 30-character name has none.
+          FIND REGEX '^(.{30})IU *$' IN ls_part-object_name
             SUBMATCHES lv_part_interface.
           IF sy-subrc = 0.
+            REPLACE REGEX '=+$' IN lv_part_interface WITH ``.
             lv_part_e071_type = 'INTF'.
             lv_part_e071_name = lv_part_interface.
           ENDIF.
@@ -515,9 +519,11 @@ CLASS zcl_ave_acr_overview IMPLEMENTATION.
       " The displayed package/deletion metadata must use that same interface key.
       IF ls_part-type = 'REPS'.
         DATA lv_row_interface TYPE string.
-        FIND REGEX '^([^=]+)=+IU *$' IN ls_part-object_name
+        " The name is padded with = to 30 characters; a 30-character name has none.
+        FIND REGEX '^(.{30})IU *$' IN ls_part-object_name
           SUBMATCHES lv_row_interface.
         IF sy-subrc = 0.
+          REPLACE REGEX '=+$' IN lv_row_interface WITH ``.
           lv_row_tadir_object = 'INTF'.
           lv_row_tadir_name = lv_row_interface.
         ENDIF.
