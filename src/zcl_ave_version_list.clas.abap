@@ -1499,9 +1499,11 @@ CLASS zcl_ave_version_list IMPLEMENTATION.
     " its owner/tasks as R3TR INTF <interface>, not as a program include.
     IF iv_objtype = 'REPS'.
       DATA lv_interface_name TYPE string.
-      FIND REGEX '^([^=]+)=+IU *$' IN iv_objname
+      " The name is padded with = to 30 characters; a 30-character name has none.
+      FIND REGEX '^(.{30})IU *$' IN iv_objname
         SUBMATCHES lv_interface_name.
       IF sy-subrc = 0.
+        REPLACE REGEX '=+$' IN lv_interface_name WITH ``.
         ev_object = 'INTF'.
         ev_obj_name = lv_interface_name.
         RETURN.
