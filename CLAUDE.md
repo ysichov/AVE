@@ -486,6 +486,8 @@ Rendered by `zcl_ave_acr_renderer`: `req_badge` / `hunk_req_badge` (the block ma
 
 Two further exemptions, both by construction: a **retrofit hunk** is never marked (it is not somebody's change, so nobody owes it a comment) and a **DDIC object** has no verdict at all, because its single hunk is built by hand in `precompute_part` and there is no source line to write a comment on. A **delete-only** block, on the other hand, is marked deliberately: it has no new line to name the request on, and the convention is to comment removed code out with the request number rather than drop it.
 
+**The parameter interface of a function module is not a developer's line.** Adding a parameter makes SE37 rewrite the `*"` block under the `FUNCTION` statement, and that rewrite arrives as a changed block of generated comments — new lines with nowhere to put a request number, reported as `no request number` and counted on the object row as a hunk without descr. `is_fm_interface_block` answers `block_request_verdict` first: every non-blank new line beginning `*"` (and at least one) means no verdict at all, blank rather than `'-'`, so the block is still shown and still approvable while nothing claims it is undocumented. At least one line is required so that a **delete-only** block, whose new-line table is empty, keeps its `'-'`. The test is the two columns alone: commenting a line out puts the code behind the `*` and `CONDENSE` leaves the blank between them, so no hand-written comment looks like this. The verdict is stored per block, so a review prepared before this needs a Recalc to lose the marks.
+
 #### `zcl_ave_acr_renderer`
 
 Renders reusable Code Review HTML fragments.

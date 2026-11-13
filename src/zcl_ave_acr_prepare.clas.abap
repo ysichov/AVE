@@ -223,6 +223,9 @@ CLASS zcl_ave_acr_prepare DEFINITION
     "!       was typed in
     "!   'W' they name a request of this system that exists but is not ours
     "!   '-' they name no request at all
+    "!   ' ' no verdict: the block is the generated parameter interface of a
+    "!       function module (see IS_FM_INTERFACE_BLOCK) — nobody wrote it, so
+    "!       nobody owes it a request number
     "! A block that names both a foreign number and one of ours passes: the
     "! change is documented under this request, whatever else stands next to it.
     CLASS-METHODS block_request_verdict
@@ -359,6 +362,36 @@ CLASS zcl_ave_acr_prepare DEFINITION
       EXPORTING
         ev_exists        TYPE abap_bool
         ev_is_task       TYPE abap_bool.
+
+    "! One line of the generated parameter interface of a function module —
+    "! the `*"` block SE37 writes under the FUNCTION statement:
+    "!   *"----------------------------------------------------------------
+    "!   *"*"Local Interface:
+    "!   *"  IMPORTING
+    "!   *"     REFERENCE(IV_POS_REL) TYPE  PLANS OPTIONAL
+    "! `*"` in the first two columns is the whole test. A hand-written comment
+    "! does not look like that: commenting a line out puts the code behind the
+    "! `*`, and CONDENSE leaves the blank between them.
+    "! Expects an already condensed line.
+    CLASS-METHODS is_fm_interface_line
+      IMPORTING
+        iv_line          TYPE string
+      RETURNING
+        VALUE(result)    TYPE abap_bool.
+
+    "! Is this whole changed block nothing but that generated interface?
+    "! Adding a parameter to a function module rewrites the `*"` lines and
+    "! nothing else, so the change arrives as a block of generated comments
+    "! with nowhere to carry a request number — and the convention has nothing
+    "! to say about it, because no developer typed those lines.
+    "! True when every non-blank line is an interface line and there is at
+    "! least one: an empty block (a delete-only hunk) keeps its '-' verdict,
+    "! which is the intended answer there.
+    CLASS-METHODS is_fm_interface_block
+      IMPORTING
+        it_lines         TYPE string_table
+      RETURNING
+        VALUE(result)    TYPE abap_bool.
 
     "! A line that is nothing but a comment: ABAP `*` or `"` in the first
     "! column, CDS `//`. Expects an already condensed line.
@@ -726,6 +759,26 @@ CLASS zcl_ave_acr_prepare IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD is_fm_interface_line.
+    CHECK strlen( iv_line ) >= 2.
+    result = xsdbool( iv_line(2) = `*"` ).
+  ENDMETHOD.
+
+
+  METHOD is_fm_interface_block.
+    LOOP AT it_lines INTO DATA(lv_line).
+      DATA(lv_trim) = condense( lv_line ).
+      " A blank line among them says nothing either way.
+      CHECK lv_trim IS NOT INITIAL.
+      IF is_fm_interface_line( lv_trim ) = abap_false.
+        CLEAR result.
+        RETURN.
+      ENDIF.
+      result = abap_true.
+    ENDLOOP.
+  ENDMETHOD.
+
+
   METHOD is_full_line_comment.
     CHECK iv_line IS NOT INITIAL.
     IF iv_line(1) = '*' OR iv_line(1) = '"'.
@@ -786,6 +839,16 @@ CLASS zcl_ave_acr_prepare IMPLEMENTATION.
 
 
   METHOD block_request_verdict.
+    " The parameter interface of a function module is written by SE37, not by
+    " a developer: adding a parameter rewrites the `*"` block under the
+    " FUNCTION statement, and that rewrite is the whole change the reviewer
+    " sees. It gets no verdict at all — not '-', which reads as "the developer
+    " forgot to name the request" and is counted as a finding on the object row.
+    IF is_fm_interface_block( it_lines ) = abap_true.
+      CLEAR result.
+      RETURN.
+    ENDIF.
+
     DATA lt_refs TYPE ty_t_korr_found.
     LOOP AT it_lines INTO DATA(lv_line).
       line_request_refs(
