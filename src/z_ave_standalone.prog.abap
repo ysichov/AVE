@@ -1879,6 +1879,9 @@ CLASS zcl_ave_acr_prepare DEFINITION
     "!       was typed in
     "!   'W' they name a request of this system that exists but is not ours
     "!   '-' they name no request at all
+    "!   ' ' no verdict: the block is the generated parameter interface of a
+    "!       function module (see IS_FM_INTERFACE_BLOCK) — nobody wrote it, so
+    "!       nobody owes it a request number
     "! A block that names both a foreign number and one of ours passes: the
     "! change is documented under this request, whatever else stands next to it.
     CLASS-METHODS block_request_verdict
@@ -2015,6 +2018,36 @@ CLASS zcl_ave_acr_prepare DEFINITION
       EXPORTING
         ev_exists        TYPE abap_bool
         ev_is_task       TYPE abap_bool.
+
+    "! One line of the generated parameter interface of a function module —
+    "! the `*"` block SE37 writes under the FUNCTION statement:
+    "!   *"----------------------------------------------------------------
+    "!   *"*"Local Interface:
+    "!   *"  IMPORTING
+    "!   *"     REFERENCE(IV_POS_REL) TYPE  PLANS OPTIONAL
+    "! `*"` in the first two columns is the whole test. A hand-written comment
+    "! does not look like that: commenting a line out puts the code behind the
+    "! `*`, and CONDENSE leaves the blank between them.
+    "! Expects an already condensed line.
+    CLASS-METHODS is_fm_interface_line
+      IMPORTING
+        iv_line          TYPE string
+      RETURNING
+        VALUE(result)    TYPE abap_bool.
+
+    "! Is this whole changed block nothing but that generated interface?
+    "! Adding a parameter to a function module rewrites the `*"` lines and
+    "! nothing else, so the change arrives as a block of generated comments
+    "! with nowhere to carry a request number — and the convention has nothing
+    "! to say about it, because no developer typed those lines.
+    "! True when every non-blank line is an interface line and there is at
+    "! least one: an empty block (a delete-only hunk) keeps its '-' verdict,
+    "! which is the intended answer there.
+    CLASS-METHODS is_fm_interface_block
+      IMPORTING
+        it_lines         TYPE string_table
+      RETURNING
+        VALUE(result)    TYPE abap_bool.
 
     "! A line that is nothing but a comment: ABAP `*` or `"` in the first
     "! column, CDS `//`. Expects an already condensed line.
@@ -6802,6 +6835,20 @@ CLASS zcl_ave_version_list IMPLEMENTATION.
     INSERT VALUE #( korrnum = lv_korrnum released = result ) INTO TABLE gt_rel_cache.
   ENDMETHOD.
   METHOD map_to_e071_key.
+    " An interface is versioned as REPS <interface>====IU, but CTS records
+    " its owner/tasks as R3TR INTF <interface>, not as a program include.
+    IF iv_objtype = 'REPS'.
+      DATA lv_interface_name TYPE string.
+      " The name is padded with = to 30 characters; a 30-character name has none.
+      FIND REGEX '^(.{30})IU *$' IN iv_objname
+        SUBMATCHES lv_interface_name.
+      IF sy-subrc = 0.
+        REPLACE REGEX '=+$' IN lv_interface_name WITH ``.
+        ev_object = 'INTF'.
+        ev_obj_name = lv_interface_name.
+        RETURN.
+      ENDIF.
+    ENDIF.
     ev_object = SWITCH e071-object( iv_objtype
       WHEN 'REPS' OR 'REPT' THEN 'PROG'
       WHEN 'CINC' OR 'CLSD' THEN 'CLAS'
@@ -16381,10 +16428,12 @@ CLASS ZCL_AVE_OBJECT_TR IMPLEMENTATION.
                                     ELSE zcl_ave_object_factory=>gc_type-intf )
               object_name = CONV #( ls_part-object_name ) ).
             LOOP AT lo_obj->get_parts( ) INTO DATA(ls_cls_part).
-              CASE ls_cls_part-type.
-                WHEN 'CLSD' OR 'RELE' OR 'CINC' OR 'CDEF' OR 'REPS'.
-                  CONTINUE.   " technical includes — never reviewed here
-              ENDCASE.
+              IF ls_part-type = 'CLAS'.
+                CASE ls_cls_part-type.
+                  WHEN 'CLSD' OR 'RELE' OR 'CINC' OR 'CDEF' OR 'REPS'.
+                    CONTINUE.   " class technical includes, not an interface's source
+                ENDCASE.
+              ENDIF.
               APPEND ls_cls_part TO result.
             ENDLOOP.
           CATCH zcx_ave.
@@ -16462,8 +16511,9 @@ CLASS ZCL_AVE_OBJECT_TR IMPLEMENTATION.
   ENDMETHOD.
   METHOD zif_ave_object~get_parts.
     LOOP AT get_object_keys( ) INTO DATA(key).
-      IF key-pgmid = 'R3TR' AND ( key-object = 'CLAS' OR key-object = 'INTF' OR key-object = 'FUGR' ).
-        " CLAS/INTF is shown as a single row; double-click opens the object-level popup
+      IF key-pgmid = 'R3TR' AND ( key-object = 'CLAS' OR key-object = 'FUGR' ).
+        " CLAS/FUGR stay aggregate rows. INTF is one REPS source part,
+        " resolved by its object handler below so Code Review can read it.
         APPEND VALUE #(
           unit        = CONV string( key-obj_name )
           object_name = CONV versobjnam( key-obj_name )
@@ -16637,9 +16687,9 @@ CLASS zcl_ave_object_pack IMPLEMENTATION.
 
   METHOD zif_ave_object~get_parts.
     LOOP AT get_object_keys( ) INTO DATA(key).
-      " CLAS/INTF/FUGR stay single aggregate rows — the Code Review expands them
-      " into their technical parts, and double-click drills into the object.
-      IF key-pgmid = 'R3TR' AND ( key-object = 'CLAS' OR key-object = 'INTF' OR key-object = 'FUGR' ).
+      " CLAS/FUGR stay aggregate rows. Interfaces resolve to their single
+      " REPS source include below, the same way as opening an interface directly.
+      IF key-pgmid = 'R3TR' AND ( key-object = 'CLAS' OR key-object = 'FUGR' ).
         APPEND VALUE #(
           unit        = CONV string( key-obj_name )
           object_name = CONV versobjnam( key-obj_name )
@@ -22556,6 +22606,22 @@ CLASS zcl_ave_acr_prepare IMPLEMENTATION.
       RETURN.
     ENDLOOP.
   ENDMETHOD.
+  METHOD is_fm_interface_line.
+    CHECK strlen( iv_line ) >= 2.
+    result = xsdbool( iv_line(2) = `*"` ).
+  ENDMETHOD.
+  METHOD is_fm_interface_block.
+    LOOP AT it_lines INTO DATA(lv_line).
+      DATA(lv_trim) = condense( lv_line ).
+      " A blank line among them says nothing either way.
+      CHECK lv_trim IS NOT INITIAL.
+      IF is_fm_interface_line( lv_trim ) = abap_false.
+        CLEAR result.
+        RETURN.
+      ENDIF.
+      result = abap_true.
+    ENDLOOP.
+  ENDMETHOD.
   METHOD is_full_line_comment.
     CHECK iv_line IS NOT INITIAL.
     IF iv_line(1) = '*' OR iv_line(1) = '"'.
@@ -22608,6 +22674,16 @@ CLASS zcl_ave_acr_prepare IMPLEMENTATION.
     result = xsdbool( line_exists( gt_scope_korr[ table_line = iv_korr ] ) ).
   ENDMETHOD.
   METHOD block_request_verdict.
+    " The parameter interface of a function module is written by SE37, not by
+    " a developer: adding a parameter rewrites the `*"` block under the
+    " FUNCTION statement, and that rewrite is the whole change the reviewer
+    " sees. It gets no verdict at all — not '-', which reads as "the developer
+    " forgot to name the request" and is counted as a finding on the object row.
+    IF is_fm_interface_block( it_lines ) = abap_true.
+      CLEAR result.
+      RETURN.
+    ENDIF.
+
     DATA lt_refs TYPE ty_t_korr_found.
     LOOP AT it_lines INTO DATA(lv_line).
       line_request_refs(
@@ -25640,6 +25716,18 @@ CLASS zcl_ave_acr_overview IMPLEMENTATION.
           OR 'METH' OR 'CDEF'                                THEN 'CLAS'
         ELSE ls_part_key_scan-type ).
       DATA(lv_scan_e071_name) = CONV e071-obj_name( ls_part_key_scan-object_name ).
+      " Interface source includes belong to INTF, not R3TR PROG, in TADIR/E071.
+      IF ls_part_key_scan-type = 'REPS'.
+        DATA lv_scan_interface TYPE string.
+        " The name is padded with = to 30 characters; a 30-character name has none.
+        FIND REGEX '^(.{30})IU *$' IN ls_part_key_scan-object_name
+          SUBMATCHES lv_scan_interface.
+        IF sy-subrc = 0.
+          REPLACE REGEX '=+$' IN lv_scan_interface WITH ``.
+          lv_scan_e071_object = 'INTF'.
+          lv_scan_e071_name = lv_scan_interface.
+        ENDIF.
+      ENDIF.
       IF lv_scan_e071_object = 'CLAS' AND ls_part_key_scan-class IS NOT INITIAL.
         lv_scan_e071_name = ls_part_key_scan-class.
       ELSEIF lv_scan_e071_object = 'CLAS' AND lv_scan_e071_name CS '='.
@@ -25748,6 +25836,18 @@ CLASS zcl_ave_acr_overview IMPLEMENTATION.
           WHEN 'CINC' OR 'CLSD' OR 'CPUB' OR 'CPRO' OR 'CPRI' THEN 'CLAS'
           ELSE ls_part-type ).
         lv_part_e071_name = ls_part-object_name.
+        " Task owners and dates are recorded against the interface's logical name.
+        IF ls_part-type = 'REPS'.
+          DATA lv_part_interface TYPE string.
+          " The name is padded with = to 30 characters; a 30-character name has none.
+          FIND REGEX '^(.{30})IU *$' IN ls_part-object_name
+            SUBMATCHES lv_part_interface.
+          IF sy-subrc = 0.
+            REPLACE REGEX '=+$' IN lv_part_interface WITH ``.
+            lv_part_e071_type = 'INTF'.
+            lv_part_e071_name = lv_part_interface.
+          ENDIF.
+        ENDIF.
         IF lv_part_e071_type = 'CLAS' AND ls_part-class IS NOT INITIAL.
           lv_part_e071_name = ls_part-class.
         ELSEIF lv_part_e071_type = 'CLAS' AND lv_part_e071_name CS '='.
@@ -25924,6 +26024,18 @@ CLASS zcl_ave_acr_overview IMPLEMENTATION.
           OR 'METH' OR 'CDEF'                                THEN 'CLAS'
         ELSE ls_part-type ).
       DATA(lv_row_tadir_name) = CONV tadir-obj_name( ls_part-object_name ).
+      " The displayed package/deletion metadata must use that same interface key.
+      IF ls_part-type = 'REPS'.
+        DATA lv_row_interface TYPE string.
+        " The name is padded with = to 30 characters; a 30-character name has none.
+        FIND REGEX '^(.{30})IU *$' IN ls_part-object_name
+          SUBMATCHES lv_row_interface.
+        IF sy-subrc = 0.
+          REPLACE REGEX '=+$' IN lv_row_interface WITH ``.
+          lv_row_tadir_object = 'INTF'.
+          lv_row_tadir_name = lv_row_interface.
+        ENDIF.
+      ENDIF.
       IF lv_row_tadir_object = 'CLAS' AND ls_part-class IS NOT INITIAL.
         lv_row_tadir_name = ls_part-class.
       ELSEIF lv_row_tadir_object = 'CLAS' AND lv_row_tadir_name CS '='.
@@ -29753,8 +29865,8 @@ ENDFORM.
 
 ****************************************************
 INTERFACE lif_abapmerge_marker.
-* abapmerge 0.16.7 - 2026-10-26T05:51:15.567Z
-  CONSTANTS c_merge_timestamp TYPE string VALUE `2026-10-26T05:51:15.567Z`.
+* abapmerge 0.16.7 - 2026-12-08T09:07:09.120Z
+  CONSTANTS c_merge_timestamp TYPE string VALUE `2026-12-08T09:07:09.120Z`.
   CONSTANTS c_abapmerge_version TYPE string VALUE `0.16.7`.
 ENDINTERFACE.
 ****************************************************
